@@ -32,7 +32,7 @@ cf = boto3.client("cloudfront", region_name=REGION)
 
 
 def create_frontend_bucket() -> None:
-    """Create S3 bucket for static website hosting."""
+    """Create the private S3 bucket that CloudFront serves via OAC."""
     try:
         s3.head_bucket(Bucket=FRONTEND_BUCKET)
         print(f"  Bucket already exists: {FRONTEND_BUCKET}")
@@ -47,14 +47,8 @@ def create_frontend_bucket() -> None:
                 CreateBucketConfiguration={"LocationConstraint": REGION},
             )
 
-    # Enable static website hosting
-    s3.put_bucket_website(
-        Bucket=FRONTEND_BUCKET,
-        WebsiteConfiguration={
-            "IndexDocument": {"Suffix": "index.html"},
-            "ErrorDocument": {"Key": "index.html"},
-        },
-    )
+    # Do not enable S3 website hosting: CloudFront OAC signs requests against
+    # the S3 REST endpoint, not the website endpoint.
 
     # Block all public access — only CloudFront OAC can read
     s3.put_public_access_block(

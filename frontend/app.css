@@ -431,6 +431,7 @@ a.source-link:focus-visible{outline:2px solid #FFCC00;outline-offset:2px;}
   text-align:center;color:#88AACC;font-size:11px;
 }
 .footer-copy{font-size:11px;color:#88AACC;font-family:'Courier New',monospace;}
+.footer-note{font-size:10px;color:#5588aa;font-family:'Courier New',monospace;margin-top:3px;}
 
 /* ── Responsive layout ── */
 @media(min-width:769px) and (max-width:1200px){

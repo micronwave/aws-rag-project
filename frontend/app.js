@@ -99,6 +99,7 @@ function syncCommandInputStyle() {
 questionInput.addEventListener('input', syncCommandInputStyle);
 
 function askQuestion(text) {
+    if (submitInProgress) return;
     questionInput.value = text;
     syncCommandInputStyle();
     handleSubmit(new Event('submit'));
@@ -478,7 +479,6 @@ async function handleSubmit(e) {
             seen.add(s.url);
             return true;
         });
-        const sourceCount = sourceRows.length;
         const msgDiv = addMessage('assistant', '');
 
         const body = document.createElement('div');
@@ -673,6 +673,24 @@ if (typeof window !== 'undefined' && typeof setInterval === 'function') {
 }
 
 /* Event Listeners for Answer Actions */
+function flashCopyResult(button, label) {
+    if (button._copyResetTimerId) clearTimeout(button._copyResetTimerId);
+    if (!button._copyOriginalText) button._copyOriginalText = button.textContent;
+    button.textContent = label;
+    button._copyResetTimerId = setTimeout(function () {
+        button.textContent = button._copyOriginalText;
+        button._copyResetTimerId = null;
+    }, 1500);
+}
+
+function copyWithFeedback(button, text) {
+    copyText(text).then(function () {
+        flashCopyResult(button, 'Copied ✓');
+    }).catch(function () {
+        flashCopyResult(button, 'Copy failed');
+    });
+}
+
 chatContainer.addEventListener('click', function(e) {
     const button = e.target.closest('[data-action]');
     if (!button) return;
@@ -681,7 +699,7 @@ chatContainer.addEventListener('click', function(e) {
     if (action === 'copy-answer') {
         const answerDiv = button.closest('.message.assistant')?.querySelector('.answer');
         if (answerDiv) {
-            copyText(answerDiv.textContent).catch(function() {});
+            copyWithFeedback(button, answerDiv.textContent);
         }
     } else if (action === 'copy-sources') {
         const sourcesDiv = button.closest('.message.assistant')?.querySelector('.sources');
@@ -690,7 +708,7 @@ chatContainer.addEventListener('click', function(e) {
                 .map(function(a) { return a.href; })
                 .join('\n');
             if (urls) {
-                copyText(urls).catch(function() {});
+                copyWithFeedback(button, urls);
             }
         }
     }

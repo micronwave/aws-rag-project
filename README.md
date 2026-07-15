@@ -63,14 +63,19 @@ aws-docs-rag/
 │   ├── 05_test_rag_local.py       # Test full RAG pipeline locally
 │   ├── 06_deploy_lambda.py        # Package & deploy Lambda function
 │   ├── 07_deploy_api_gateway.py   # Create REST API endpoint
-│   └── 08_deploy_frontend.py      # Deploy static site to S3 + CloudFront
+│   ├── 08_deploy_frontend.py      # Deploy static site to S3 + CloudFront
+│   └── deploy_config.py           # Shared origin/secret helpers for deploys
 ├── lambda_function/
 │   └── lambda_handler.py          # Lambda handler (embed → search → generate)
 ├── frontend/
-│   └── index.html                 # Chat UI (single file, no framework)
+│   ├── index.html                 # Chat UI markup (no framework)
+│   ├── app.css                    # Styles
+│   └── app.js                     # Chat logic + markdown rendering
+├── tests/                         # pytest suite (handler, pipeline, frontend)
 ├── set_env.sh                     # Environment variables (Linux/macOS)
-├── set_env.ps1                    # Environment variables (Windows)
-├── requirements.txt               # Python dependencies
+├── set_env.template.ps1           # Environment variables (Windows template)
+├── requirements.txt               # Python dependencies (local pipeline)
+├── requirements.lambda.txt        # Pinned Lambda runtime dependencies
 ├── GUIDE.md                       # Complete step-by-step build guide
 └── README.md
 ```

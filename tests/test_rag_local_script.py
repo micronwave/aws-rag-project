@@ -84,7 +84,7 @@ def rag_module(monkeypatch):
     pinecone_stub.Pinecone = _Pinecone
 
     bedrock = FakeBedrock(
-        embed_payload=[0.1, 0.2, 0.3],
+        embed_payload=[0.1] * 1024,
         llm_payload={"content": [{"text": "answer"}]},
     )
     module = load_script(
@@ -102,13 +102,27 @@ def rag_module(monkeypatch):
 def test_embed_query_sends_expected_request_and_returns_embedding(rag_module):
     embedding = rag_module.embed_query("How do I create an S3 bucket?")
 
-    assert embedding == [0.1, 0.2, 0.3]
+    assert embedding == [0.1] * 1024
     call = rag_module._test_bedrock.calls[0]
     assert call["modelId"] == rag_module.EMBEDDING_MODEL_ID
     assert call["contentType"] == "application/json"
     assert call["accept"] == "application/json"
     body = json.loads(call["body"])
     assert body == {"inputText": "How do I create an S3 bucket?", "dimensions": 1024, "normalize": True}
+
+
+def test_embed_query_raises_on_wrong_embedding_dimension(rag_module):
+    rag_module._test_bedrock.embed_payload = [0.1, 0.2, 0.3]
+
+    with pytest.raises(ValueError, match="Expected embedding dimension 1024"):
+        rag_module.embed_query("question")
+
+
+def test_embed_query_raises_value_error_for_non_list_embedding(rag_module):
+    rag_module._test_bedrock.embed_payload = None
+
+    with pytest.raises(ValueError, match="Expected embedding dimension 1024, got NoneType"):
+        rag_module.embed_query("question")
 
 
 def test_search_pinecone_returns_normalized_chunk_dicts(monkeypatch, rag_module):

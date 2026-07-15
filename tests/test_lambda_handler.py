@@ -163,6 +163,14 @@ def test_embed_query_raises_on_wrong_embedding_dimension(monkeypatch):
         module.embed_query("question")
 
 
+def test_embed_query_raises_value_error_for_non_list_embedding(monkeypatch):
+    module = load_lambda_module(monkeypatch)
+    module.bedrock = FakeBedrock(payload=json.dumps({"embedding": None}))
+
+    with pytest.raises(ValueError, match="Expected embedding dimension 1024, got NoneType"):
+        module.embed_query("question")
+
+
 def test_search_pinecone_returns_expected_structure_for_five_matches(monkeypatch):
     module = load_lambda_module(monkeypatch)
     matches = [
@@ -404,6 +412,49 @@ def test_lambda_handler_uses_configured_cors_origin(monkeypatch, allowed_origin)
 
     expected_origin = allowed_origin if allowed_origin is not None else DEFAULT_ORIGIN
     assert response["headers"]["Access-Control-Allow-Origin"] == expected_origin
+
+
+def test_lambda_handler_returns_400_for_malformed_json_body(monkeypatch):
+    module = load_lambda_module(monkeypatch)
+    make_handler_stubs(monkeypatch, module)
+
+    response = module.lambda_handler(make_event("{not json"), None)
+
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {"error": "Request body must be valid JSON"}
+
+
+def test_lambda_handler_returns_400_for_non_object_body(monkeypatch):
+    module = load_lambda_module(monkeypatch)
+    make_handler_stubs(monkeypatch, module)
+
+    response = module.lambda_handler(make_event(json.dumps(["not", "an", "object"])), None)
+
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {"error": "Request body must be a JSON object"}
+
+
+def test_lambda_handler_returns_400_for_non_string_question(monkeypatch):
+    module = load_lambda_module(monkeypatch)
+    make_handler_stubs(monkeypatch, module)
+
+    response = module.lambda_handler(make_event({"question": 12345}), None)
+
+    assert response["statusCode"] == 400
+    assert json.loads(response["body"]) == {"error": "No question provided"}
+
+
+def test_lambda_handler_checks_origin_secret_before_parsing_body(monkeypatch):
+    module = load_lambda_module(monkeypatch)
+    make_handler_stubs(monkeypatch, module)
+
+    response = module.lambda_handler(
+        {"body": "{not json", "headers": {"x-origin-verify": "wrong-secret"}},
+        None,
+    )
+
+    assert response["statusCode"] == 403
+    assert json.loads(response["body"]) == {"error": "Forbidden"}
 
 
 def test_lambda_handler_rejects_missing_origin_verification_header(monkeypatch):

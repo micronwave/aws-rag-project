@@ -3,8 +3,11 @@
 # set_env.sh — Set all environment variables for the RAG project
 # 
 # USAGE:
-#   1. Edit the PINECONE_API_KEY line below with your real key
-#   2. Run: source set_env.sh
+#   1. Copy this file:  cp set_env.sh set_env.local.sh
+#      (set_env.local.sh is git-ignored — never put your real
+#       key in this tracked template)
+#   2. Edit the PINECONE_API_KEY line in set_env.local.sh
+#   3. Run: source set_env.local.sh
 # ============================================================
 
 # AWS region — us-east-2 matches deployed infrastructure
@@ -35,5 +38,5 @@ echo "  LLM_MODEL_ID        = $LLM_MODEL_ID"
 echo ""
 if [ "$PINECONE_API_KEY" = "your-pinecone-api-key-here" ]; then
     echo "⚠️  WARNING: You still need to replace PINECONE_API_KEY with your real key!"
-    echo "   Edit this file and run 'source set_env.sh' again."
+    echo "   Edit your git-ignored copy (set_env.local.sh) and source it again."
 fi

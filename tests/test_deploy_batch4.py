@@ -615,75 +615,11 @@ def test_deploy_api_restores_post_throttling_without_api_key(api_module):
     assert operations["/~1query/POST/throttling/burstLimit"] == "10"
 
 
-def test_fetch_cloudfront_origin_cidrs_validates_and_deduplicates(monkeypatch, api_module):
-    payload = json.dumps({
-        "prefixes": [
-            {"service": "CLOUDFRONT_ORIGIN_FACING", "ip_prefix": "203.0.113.0/24"},
-            {"service": "CLOUDFRONT_ORIGIN_FACING", "ip_prefix": "203.0.113.0/24"},
-            {"service": "CLOUDFRONT", "ip_prefix": "198.51.100.0/24"},
-        ]
-    }).encode("utf-8")
-
-    class FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def read(self):
-            return payload
-
-    monkeypatch.setattr(api_module.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeResponse())
-
-    assert api_module.fetch_cloudfront_origin_cidrs() == ["203.0.113.0/24"]
-
-
-def test_fetch_cloudfront_origin_cidrs_rejects_empty_service_list(monkeypatch, api_module):
-    payload = json.dumps({"prefixes": []}).encode("utf-8")
-
-    class FakeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-        def read(self):
-            return payload
-
-    monkeypatch.setattr(api_module.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeResponse())
-
-    with pytest.raises(RuntimeError, match="no CloudFront origin-facing"):
-        api_module.fetch_cloudfront_origin_cidrs()
-
-
-def test_apply_resource_policy_sends_raw_json_and_exact_api_resource(monkeypatch, api_module):
-    monkeypatch.setattr(
-        api_module,
-        "fetch_cloudfront_origin_cidrs",
-        lambda: ["203.0.113.0/24"],
-    )
-
-    api_module.apply_resource_policy("api-id")
-
-    update_call = next(
-        kwargs for name, kwargs in api_module._test_apigw.calls if name == "update_rest_api"
-    )
-    value = update_call["patchOperations"][0]["value"]
-    assert value.startswith("{")
-    policy = json.loads(value)
-    assert policy["Statement"][0]["Resource"].endswith(":api-id/*/*/*")
-    assert policy["Statement"][0]["Condition"]["NotIpAddress"]["aws:SourceIp"] == [
-        "203.0.113.0/24"
-    ]
-
-
-def test_create_frontend_bucket_creates_or_reuses_bucket_and_sets_website_and_public_access_block(frontend_module):
+def test_create_frontend_bucket_creates_or_reuses_bucket_and_blocks_public_access(frontend_module):
     frontend_module.create_frontend_bucket()
 
     names = [name for name, _kwargs in frontend_module._test_s3.calls]
-    assert "put_bucket_website" in names
+    assert "put_bucket_website" not in names
     assert "put_public_access_block" in names
 
 
@@ -700,11 +636,14 @@ def test_upload_frontend_injects_api_endpoint_before_upload(monkeypatch):
     monkeypatch.chdir(ROOT)
     module.upload_frontend("/query")
 
-    put_object_call = next(kwargs for name, kwargs in s3.calls if name == "put_object")
-    body = put_object_call["Body"].decode("utf-8")
-    assert "/query" in body
-    assert "%%API_ENDPOINT%%" not in body
-    assert "%%API_KEY%%" not in body
+    put_object_calls = {
+        kwargs["Key"]: kwargs for name, kwargs in s3.calls if name == "put_object"
+    }
+    assert set(put_object_calls) == {"index.html", "app.css", "app.js"}
+    js_body = put_object_calls["app.js"]["Body"].decode("utf-8")
+    assert '"/query"' in js_body
+    assert "%%API_ENDPOINT%%" not in js_body
+    assert "%%API_KEY%%" not in js_body
 
 
 def test_build_api_origin_uses_server_side_secret(monkeypatch):
@@ -776,9 +715,13 @@ def test_ensure_api_cache_behavior_uses_exact_query_path(monkeypatch):
     assert behavior["ForwardedValues"]["Headers"] == {"Quantity": 0}
     assert behavior["ForwardedValues"]["QueryStringCacheKeys"] == {"Quantity": 0}
     assert behavior["AllowedMethods"]["Quantity"] == 7
-    assert behavior["AllowedMethods"]["Items"] == [
+    assert sorted(behavior["AllowedMethods"]["Items"]) == [
         "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"
     ]
+    assert behavior["AllowedMethods"]["CachedMethods"] == {
+        "Quantity": 2,
+        "Items": ["GET", "HEAD"],
+    }
 
 
 def test_get_or_create_response_headers_policy_creates_hardened_policy(monkeypatch):

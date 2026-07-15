@@ -40,7 +40,8 @@ def embed_query(text: str) -> list[float]:
     )
     embedding = json.loads(resp["body"].read())["embedding"]
     if not isinstance(embedding, list) or len(embedding) != 1024:
-        raise ValueError(f"Expected embedding dimension 1024, got {len(embedding)}")
+        actual = len(embedding) if isinstance(embedding, list) else type(embedding).__name__
+        raise ValueError(f"Expected embedding dimension 1024, got {actual}")
     return embedding
 
 
@@ -145,12 +146,7 @@ def lambda_handler(event, context):
     Returns: {"answer": "...", "sources": [...]}
     """
     try:
-        # Parse the incoming request
-        if isinstance(event.get("body"), str):
-            body = json.loads(event["body"])
-        else:
-            body = event.get("body", event)
-
+        # Reject unverified callers before touching the request body
         if not request_has_valid_origin_secret(event):
             return {
                 "statusCode": 403,
@@ -158,7 +154,29 @@ def lambda_handler(event, context):
                 "body": json.dumps({"error": "Forbidden"}),
             }
 
-        question = body.get("question", "").strip()
+        # Parse the incoming request
+        raw_body = event.get("body")
+        if isinstance(raw_body, str):
+            try:
+                body = json.loads(raw_body)
+            except json.JSONDecodeError:
+                return {
+                    "statusCode": 400,
+                    "headers": response_headers(),
+                    "body": json.dumps({"error": "Request body must be valid JSON"}),
+                }
+        else:
+            body = raw_body if raw_body is not None else event
+
+        if not isinstance(body, dict):
+            return {
+                "statusCode": 400,
+                "headers": response_headers(),
+                "body": json.dumps({"error": "Request body must be a JSON object"}),
+            }
+
+        question = body.get("question")
+        question = question.strip() if isinstance(question, str) else ""
 
         if not question:
             return {
