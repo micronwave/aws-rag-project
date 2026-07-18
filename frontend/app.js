@@ -12,36 +12,24 @@ let submitInProgress = false;
 let stageTimerIds = [];
 let commandFeedbackTimerId = null;
 
-function syncAppHeight() {
-    if (typeof window === 'undefined') return;
-    const root = document.getElementById('root');
-    if (!root) return;
-    const viewportHeight = window.visualViewport && window.visualViewport.height
-        ? window.visualViewport.height
-        : window.innerHeight;
-    if (viewportHeight) {
-        root.style.height = Math.round(viewportHeight) + 'px';
-    }
-    if (
-        document.activeElement === questionInput &&
-        typeof questionInput.scrollIntoView === 'function'
-    ) {
-        questionInput.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
+function usesMobileDocumentFlow() {
+    return typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(max-width: 768px), (max-height: 500px) and (pointer: coarse)').matches;
 }
 
-if (typeof window !== 'undefined') {
-    syncAppHeight();
-    window.addEventListener('resize', syncAppHeight);
-    if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', syncAppHeight);
-        window.visualViewport.addEventListener('scroll', syncAppHeight);
-    }
-}
-
-function scrollChatToBottom() {
+function scrollChatToBottom(target) {
     const chat = document.getElementById('chat-container');
     if (!chat) return;
+
+    if (usesMobileDocumentFlow()) {
+        // #chat-container is not a scroll container in mobile document flow, so
+        // scrollTop is inert here — move the page to the new message instead.
+        if (target && typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({ block: 'start', inline: 'nearest' });
+        }
+        return;
+    }
 
     if (typeof requestAnimationFrame !== 'undefined') {
         requestAnimationFrame(function() {
@@ -57,6 +45,11 @@ function scrollChatToMessageStart(message) {
     if (!chat || !message) return;
 
     const scroll = function() {
+        if (usesMobileDocumentFlow() && typeof message.scrollIntoView === 'function') {
+            message.scrollIntoView({ block: 'start', inline: 'nearest' });
+            return;
+        }
+
         if (
             typeof chat.getBoundingClientRect === 'function' &&
             typeof message.getBoundingClientRect === 'function'
@@ -110,7 +103,9 @@ function addMessage(type, content) {
     div.className = 'message ' + type;
     div.textContent = content;
     chatContainer.appendChild(div);
-    scrollChatToBottom();
+    // The loading indicator renders directly beneath the question it belongs to,
+    // so on mobile only the question is scrolled to — both stay in view.
+    scrollChatToBottom(type === 'loading' ? null : div);
     return div;
 }
 
@@ -156,7 +151,9 @@ function resetChat() {
     }
     questionInput.value = '';
     syncCommandInputStyle();
-    questionInput.focus();
+    if (!usesMobileDocumentFlow()) {
+        questionInput.focus();
+    }
     showCommandFeedback('Chat cleared');
 }
 
@@ -403,6 +400,9 @@ async function handleSubmit(e) {
     addMessage('user', question);
     questionInput.value = '';
     syncCommandInputStyle();
+    if (usesMobileDocumentFlow() && typeof questionInput.blur === 'function') {
+        questionInput.blur();
+    }
 
     submitBtn.disabled = true;
     const loadingMsg = addMessage('loading', '');
@@ -570,7 +570,11 @@ async function handleSubmit(e) {
         submitInProgress = false;
         clearTimeout(timeoutId);
         submitBtn.disabled = false;
-        questionInput.focus();
+        // Desktop only: refocusing on mobile would re-summon the keyboard over
+        // the answer that just arrived.
+        if (!usesMobileDocumentFlow()) {
+            questionInput.focus();
+        }
     }
 }
 
@@ -587,35 +591,6 @@ function addClass(el, className) {
         el.classList.add(className);
     } else if (!new RegExp('\\b' + className + '\\b').test(el.className)) {
         el.className = (el.className + ' ' + className).trim();
-    }
-}
-
-function toggleMobileMenu(toggleBtn) {
-    const sidebar = typeof document.querySelector === 'function'
-        ? document.querySelector('.sidebar')
-        : null;
-    if (!sidebar) return;
-    const isOpen = !new RegExp('\\bmobile-menu-open\\b').test(sidebar.className || '');
-    if (isOpen) {
-        addClass(sidebar, 'mobile-menu-open');
-    } else {
-        removeClass(sidebar, 'mobile-menu-open');
-    }
-    if (toggleBtn && typeof toggleBtn.setAttribute === 'function') {
-        toggleBtn.setAttribute('aria-expanded', String(isOpen));
-    }
-}
-
-function closeMobileMenu() {
-    const sidebar = typeof document.querySelector === 'function'
-        ? document.querySelector('.sidebar')
-        : null;
-    if (sidebar) removeClass(sidebar, 'mobile-menu-open');
-    const toggleBtn = typeof document.querySelector === 'function'
-        ? document.querySelector('.mobile-menu-toggle')
-        : null;
-    if (toggleBtn && typeof toggleBtn.setAttribute === 'function') {
-        toggleBtn.setAttribute('aria-expanded', 'false');
     }
 }
 
@@ -645,11 +620,11 @@ function navigate(name, btnEl) {
     if (btnEl) {
         addClass(btnEl, 'active');
     }
-    closeMobileMenu();
 }
 
 if (typeof window !== 'undefined' && typeof setInterval === 'function') {
     const pad = function (n) { return String(n).padStart(2, '0'); };
+    let clockIntervalId = null;
     const updateClock = function () {
         const now = new Date();
         const t = document.getElementById('clock-time');
@@ -657,8 +632,26 @@ if (typeof window !== 'undefined' && typeof setInterval === 'function') {
         if (t) t.textContent = pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
         if (d) d.textContent = pad(now.getMonth() + 1) + '.' + pad(now.getDate()) + '.' + String(now.getFullYear()).slice(2);
     };
-    updateClock();
-    setInterval(updateClock, 1000);
+    const mobileLayout = typeof window.matchMedia === 'function'
+        ? window.matchMedia('(max-width: 768px), (max-height: 500px) and (pointer: coarse)')
+        : null;
+    const syncClock = function () {
+        const shouldRun = document.visibilityState !== 'hidden' && !(mobileLayout && mobileLayout.matches);
+        if (shouldRun && clockIntervalId === null) {
+            updateClock();
+            clockIntervalId = setInterval(updateClock, 1000);
+        } else if (!shouldRun && clockIntervalId !== null) {
+            clearInterval(clockIntervalId);
+            clockIntervalId = null;
+        }
+    };
+    syncClock();
+    if (mobileLayout && typeof mobileLayout.addEventListener === 'function') {
+        mobileLayout.addEventListener('change', syncClock);
+    }
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', syncClock);
+    }
 
     const typeText = '// Retrieval over AWS documentation';
     const typeEl = document.getElementById('typing-text');
@@ -671,7 +664,6 @@ if (typeof window !== 'undefined' && typeof setInterval === 'function') {
         }, 55);
     }
 }
-
 /* Event Listeners for Answer Actions */
 function flashCopyResult(button, label) {
     if (button._copyResetTimerId) clearTimeout(button._copyResetTimerId);
@@ -717,12 +709,6 @@ chatContainer.addEventListener('click', function(e) {
 function initUI() {
     if (typeof document.querySelector !== 'function') return;
 
-    var mobileToggle = document.querySelector('.mobile-menu-toggle');
-    if (mobileToggle) {
-        mobileToggle.addEventListener('click', function() {
-            toggleMobileMenu(mobileToggle);
-        });
-    }
 
     var navBtns = document.querySelectorAll('.nav-btn');
     for (var i = 0; i < navBtns.length; i++) {

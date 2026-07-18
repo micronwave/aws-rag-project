@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a5fa8">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='2' fill='%23003366'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Courier New,monospace' font-weight='bold' font-size='20' fill='%23FFCC00'>R</text><rect x='2' y='26' width='28' height='4' rx='1' fill='%23CC8800'/></svg>">
 <meta name="description" content="AWS Docs RAG — semantic search over AWS documentation, grounded answers via Claude.">
 <title>AWS Docs RAG — Aaron Altergott</title>
@@ -25,8 +26,7 @@
 
     <!-- Sidebar -->
     <div class="sidebar">
-      <button class="mobile-menu-toggle" type="button" aria-expanded="false" aria-controls="mobile-nav-panel">Menu</button>
-      <div class="mobile-nav-panel" id="mobile-nav-panel">
+      <div class="mobile-nav-panel">
         <div class="sidebar-nav-wrap">
           <button class="nav-btn active" data-nav="ask"><span class="nav-arrow" aria-hidden="true">►</span>Ask</button>
           <button class="nav-btn" data-nav="about"><span class="nav-arrow" aria-hidden="true">►</span>About</button>
@@ -86,7 +86,7 @@
           <div id="input-area">
             <div id="command-feedback" class="command-feedback" role="status" aria-live="polite" hidden>Chat cleared</div>
             <form>
-              <input type="text" id="question-input" class="form-input" placeholder="Ask a question about AWS..." aria-label="Ask a question about AWS" autocomplete="off">
+              <input type="text" id="question-input" class="form-input" placeholder="Ask a question about AWS..." aria-label="Ask a question about AWS" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
               <button type="submit" id="submit-btn" class="submit-btn">[ Ask ]</button>
             </form>
           </div>

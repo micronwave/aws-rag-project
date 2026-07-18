@@ -39,6 +39,9 @@ const scenario = JSON.parse(process.argv[2]);
 const script = fs.readFileSync(scriptPath, 'utf8');
 const innerHTMLAssignments = [];
 const removedNodes = [];
+const focusCalls = [];
+const blurCalls = [];
+const scrollIntoViewCalls = [];
 
 class Node {
   constructor(tagName) {
@@ -77,7 +80,11 @@ class Node {
       innerHTML: this.innerHTML,
     });
   }
-  focus() {}
+  focus() { focusCalls.push(this.className || this.tagName); }
+  blur() { blurCalls.push(this.className || this.tagName); }
+  scrollIntoView(options) {
+    scrollIntoViewCalls.push({ className: this.className, options: options || null });
+  }
   addEventListener(type, listener) {
     if (!this._eventListeners[type]) {
       this._eventListeners[type] = [];
@@ -198,6 +205,11 @@ const context = {
       }
     }
   },
+  window: {
+    matchMedia(_query) {
+      return { matches: Boolean(scenario.mobile), addEventListener() {} };
+    },
+  },
   globalThis: null,
 };
 context.globalThis = context;
@@ -230,6 +242,9 @@ vm.runInContext(script, context);
     innerHTMLAssignments,
     removedNodes,
     chatScrollTop: nodes['chat-container'].scrollTop,
+    focusCalls,
+    blurCalls,
+    scrollIntoViewCalls,
   }));
 })().catch((err) => {
   process.stderr.write(err.stack || String(err));
@@ -559,7 +574,7 @@ def test_clear_command_replaces_the_visible_button():
     assert 'id="clear-chat-btn"' not in html
     assert "const clearChatBtn" not in script
     assert "function isClearCommand(value)" in script
-    assert "padding:12px 8px 10px;" in css
+    assert "padding:12px 8px calc(10px + env(safe-area-inset-bottom, 0px));" in css
     assert "border-top:3px solid #CC8800;" in css
 
 
@@ -919,3 +934,122 @@ def test_completed_answer_keeps_start_of_answer_visible():
     )
 
     assert result["chatScrollTop"] < 1000
+
+def test_mobile_viewport_uses_css_safe_areas_without_js_height_writes():
+    html = _read_html()
+    script = _extract_script()
+    css = _read_css()
+
+    assert 'content="width=device-width, initial-scale=1, viewport-fit=cover"' in html
+    assert '<meta name="theme-color" content="#1a5fa8">' in html
+    assert "syncAppHeight" not in script
+    assert "visualViewport" not in script
+    assert ".style.height" not in script
+    assert "overscroll-behavior-y:none" in css
+    assert "-webkit-text-size-adjust:100%" in css
+    assert "env(safe-area-inset-top, 0px)" in css
+    assert "env(safe-area-inset-bottom, 0px)" in css
+    # Bare env() inside calc() invalidates the whole declaration where env() is
+    # unsupported, dropping the padding entirely instead of degrading to 0.
+    assert not re.search(r"env\(safe-area-inset-[a-z]+\)", css)
+
+
+def test_mobile_uses_document_flow_sticky_composer_including_landscape_phones():
+    css = _read_css()
+    script = _extract_script()
+
+    assert "@media(max-width:768px), (max-height:500px) and (pointer:coarse)" in css
+    assert "#root{height:auto;min-height:100vh;min-height:100dvh;overflow:visible;}" in css
+    assert "position:sticky;bottom:0;z-index:10" in css
+    assert "#chat-container{display:flex;flex:1 0 auto;min-height:0;overflow:visible" in css
+    assert "window.matchMedia('(max-width: 768px), (max-height: 500px) and (pointer: coarse)')" in script
+    assert "questionInput.blur();" in script
+
+    # focus() is desktop-only: every call site must sit behind the mobile guard.
+    assert script.count("questionInput.focus();") == 2
+    assert script.count("if (!usesMobileDocumentFlow()) {") == 2
+
+
+def test_mobile_scrolls_the_page_to_new_messages_since_chat_is_not_a_scroller():
+    script = _extract_script()
+
+    # chat.scrollTop is inert once #chat-container is overflow:visible on mobile.
+    assert "function scrollChatToBottom(target) {" in script
+    assert "scrollChatToBottom(type === 'loading' ? null : div);" in script
+    mobile_branch = script.split("function scrollChatToBottom(target) {")[1].split("\n}")[0]
+    assert "usesMobileDocumentFlow()" in mobile_branch
+    assert "target.scrollIntoView({ block: 'start', inline: 'nearest' });" in mobile_branch
+
+
+_ANSWER_FETCH = {
+    "kind": "resolve",
+    "ok": True,
+    "status": 200,
+    "contentType": "application/json",
+    "jsonValue": {"answer": "S3 stores objects.", "sources": []},
+}
+
+
+def test_mobile_submit_scrolls_to_the_question_and_dismisses_the_keyboard():
+    result = _run_frontend_case(
+        {"question": "What is S3?", "mobile": True, "fetch": _ANSWER_FETCH}
+    )
+
+    scrolled = [call["className"] for call in result["scrollIntoViewCalls"]]
+
+    # The question is scrolled to viewport top so it and the loading stages below
+    # it are both visible while the request is in flight.
+    assert "message user" in scrolled
+    user_call = next(c for c in result["scrollIntoViewCalls"] if c["className"] == "message user")
+    assert user_call["options"]["block"] == "start"
+
+    # The loading indicator renders under the question — scrolling to it would
+    # push the question off screen.
+    assert "message loading" not in scrolled
+
+    # chat.scrollTop must stay untouched: #chat-container is not a scroller here.
+    assert result["chatScrollTop"] == 0
+
+    assert result["blurCalls"] == ["input"], "keyboard should be dismissed on submit"
+    assert result["focusCalls"] == [], "refocusing would re-summon the keyboard over the answer"
+
+
+def test_desktop_submit_keeps_container_scrolling_and_refocuses_the_input():
+    result = _run_frontend_case(
+        {"question": "What is S3?", "mobile": False, "fetch": _ANSWER_FETCH}
+    )
+
+    assert result["scrollIntoViewCalls"] == [], "desktop scrolls the container, not the page"
+    assert result["blurCalls"] == []
+    assert result["focusCalls"] == ["input"], "desktop should return focus for the next question"
+
+
+def test_mobile_controls_have_keyboard_hints_and_touch_sized_targets():
+    html = _read_html()
+    css = _read_css()
+
+    assert 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send"' in html
+    assert ".form-input{min-height:44px;font-size:16px;}" in css
+    assert ".submit-btn{min-height:44px;}" in css
+    assert ".answer-action{min-height:44px;padding:8px 12px;}" in css
+    assert ".example-trigger{min-height:44px;}" in css
+    assert 'class="mobile-menu-toggle"' not in html
+    assert "toggleMobileMenu" not in _extract_script()
+
+
+def test_touch_devices_do_not_receive_latching_hover_rules():
+    css = _read_css()
+    hover_media = re.search(r"@media\(hover:hover\) and \(pointer:fine\)\{.*?\n\}", css, re.S)
+
+    assert hover_media is not None
+    assert ":hover" not in css[:hover_media.start()] + css[hover_media.end():]
+
+
+def test_clock_stops_when_its_sidebar_is_hidden_or_page_is_backgrounded():
+    script = _extract_script()
+
+    assert "let clockIntervalId = null;" in script
+    assert "document.visibilityState !== 'hidden'" in script
+    assert "mobileLayout.addEventListener('change', syncClock);" in script
+    assert "document.addEventListener('visibilitychange', syncClock);" in script
+    assert "clearInterval(clockIntervalId);" in script
